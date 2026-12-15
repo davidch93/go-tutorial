@@ -20,5 +20,4 @@ func main() {
 	syntax.MultipleExpressionInCase()
 	syntax.ConditionalExpressionInCase()
 	syntax.FallthroughStatement()
-	fmt.Printf("\n")
 }
