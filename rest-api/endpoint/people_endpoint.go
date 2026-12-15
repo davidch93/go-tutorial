@@ -6,39 +6,59 @@ import (
 
 	"github.com/davidch93/go-tutorial/rest-api/entity"
 	"github.com/davidch93/go-tutorial/rest-api/service"
-
-	"github.com/gorilla/mux"
 )
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(body)
+}
 
 // GetPeople is an API used to get list of person.
 func GetPeople(w http.ResponseWriter, r *http.Request) {
-	var people = service.GetPeople()
-	w.Header().Add("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(people)
+	writeJSON(w, http.StatusOK, service.GetPeople())
 }
 
 // GetPerson is an API used to get person by ID.
 func GetPerson(w http.ResponseWriter, r *http.Request) {
-	params := mux.Vars(r)
-	var person = service.GetPerson(params["id"])
-	w.Header().Add("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(person)
+	person, ok := service.GetPerson(r.PathValue("id"))
+	if !ok {
+		http.Error(w, "person not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, person)
 }
 
 // FindPeople is an API used to find person by firstname and lastname.
+// Example: /find-people?firstname=john&lastname=doe
 func FindPeople(w http.ResponseWriter, r *http.Request) {
-
+	query := r.URL.Query()
+	writeJSON(w, http.StatusOK, service.FindPeople(query.Get("firstname"), query.Get("lastname")))
 }
 
 // CreatePerson is an API used to create new person.
 func CreatePerson(w http.ResponseWriter, r *http.Request) {
 	var person entity.Person
-	_ = json.NewDecoder(r.Body).Decode(&person)
-	service.CreatePerson(person)
+	if err := json.NewDecoder(r.Body).Decode(&person); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if person.ID == "" {
+		http.Error(w, "id is required", http.StatusBadRequest)
+		return
+	}
+	if !service.CreatePerson(person) {
+		http.Error(w, "person already exists", http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusCreated, person)
 }
 
 // DeletePerson is an API used to delete person by ID.
 func DeletePerson(w http.ResponseWriter, r *http.Request) {
-	params := mux.Vars(r)
-	service.DeletePerson(params["id"])
+	if !service.DeletePerson(r.PathValue("id")) {
+		http.Error(w, "person not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
