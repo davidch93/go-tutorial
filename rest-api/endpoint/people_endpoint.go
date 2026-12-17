@@ -2,11 +2,15 @@ package endpoint
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/davidch93/go-tutorial/rest-api/entity"
 	"github.com/davidch93/go-tutorial/rest-api/service"
 )
+
+// MaxBodyBytes is the largest request body CreatePerson accepts.
+const MaxBodyBytes = 1 << 20
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -39,7 +43,13 @@ func FindPeople(w http.ResponseWriter, r *http.Request) {
 // CreatePerson is an API used to create new person.
 func CreatePerson(w http.ResponseWriter, r *http.Request) {
 	var person entity.Person
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&person); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
