@@ -157,3 +157,23 @@ func TestShutdownLetsInFlightRequestFinish(t *testing.T) {
 		}
 	}
 }
+
+func TestCreatePersonBodyTooLargeWithSmallJSON(t *testing.T) {
+	service.Reset()
+	small := `{"id":"9","firstname":"B"}`
+	over := small + strings.Repeat(" ", endpoint.MaxBodyBytes)
+	if rec := do(t, "POST", "/people", over); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("status = %d, want 413", rec.Code)
+	}
+	if n := len(service.GetPeople()); n != 3 {
+		t.Errorf("people count = %d, want 3", n)
+	}
+}
+
+func TestCreatePersonTrailingWhitespaceUnderCap(t *testing.T) {
+	service.Reset()
+	body := `{"id":"9","firstname":"B"}` + strings.Repeat(" ", 1024)
+	if rec := do(t, "POST", "/people", body); rec.Code != http.StatusCreated {
+		t.Errorf("status = %d, want 201", rec.Code)
+	}
+}

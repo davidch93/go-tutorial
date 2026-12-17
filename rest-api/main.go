@@ -101,6 +101,12 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// After the first signal, restore default handling so a second Ctrl+C
+	// exits at once instead of waiting for the grace period.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
