@@ -3,6 +3,7 @@ package endpoint
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/davidch93/go-tutorial/rest-api/entity"
@@ -44,7 +45,13 @@ func FindPeople(w http.ResponseWriter, r *http.Request) {
 func CreatePerson(w http.ResponseWriter, r *http.Request) {
 	var person entity.Person
 	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(&person); err != nil {
+	err := json.NewDecoder(r.Body).Decode(&person)
+	if err == nil {
+		// The decoder stops after the first JSON value. Read the rest so a
+		// body over the cap is rejected whatever it holds.
+		_, err = io.Copy(io.Discard, r.Body)
+	}
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
