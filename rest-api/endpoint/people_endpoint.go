@@ -11,7 +11,7 @@ import (
 )
 
 // MaxBodyBytes is the largest request body CreatePerson and UpdatePerson accept.
-const MaxBodyBytes = 1 << 20
+const MaxBodyBytes = 8 << 10 // 8 KiB
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -79,6 +79,8 @@ func fail(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, service.ErrFull):
+		http.Error(w, err.Error(), http.StatusInsufficientStorage)
 	default:
 		http.Error(w, "could not save", http.StatusInternalServerError)
 	}

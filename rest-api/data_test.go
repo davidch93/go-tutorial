@@ -183,10 +183,13 @@ func TestMainBadDataFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "people.json")
 	os.WriteFile(path, []byte(`{oops`), 0o644)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMainBadDataFile$")
-	cmd.Env = append(os.Environ(), "REST_API_DATA="+path)
-	err := cmd.Run()
+	cmd.Env = append(os.Environ(), "REST_API_DATA="+path, "REST_API_TOKEN="+testToken)
+	out, err := cmd.CombinedOutput()
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
 		t.Fatalf("err = %v, want exit code 1", err)
+	}
+	if !strings.Contains(string(out), "load data failed") {
+		t.Errorf("output = %q, want it to name the data file problem", out)
 	}
 	if got, _ := os.ReadFile(path); string(got) != `{oops` {
 		t.Errorf("file was changed: %q", got)
