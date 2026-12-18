@@ -179,3 +179,11 @@ func TestCreatePersonTrailingWhitespaceUnderCap(t *testing.T) {
 		t.Errorf("status = %d, want 201", rec.Code)
 	}
 }
+
+func TestCreatePersonBodyTooLargeWithInvalidJSON(t *testing.T) {
+	service.Reset()
+	over := "not json" + strings.Repeat(" ", endpoint.MaxBodyBytes)
+	if rec := do(t, "POST", "/people", over); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("status = %d, want 413", rec.Code)
+	}
+}

@@ -220,3 +220,23 @@ func TestCreatePersonStoreFull(t *testing.T) {
 	}
 	service.Reset()
 }
+
+func TestParseConfigDefaults(t *testing.T) {
+	env := func(string) string { return "secret" }
+	addr, dataPath, token, err := parseConfig(nil, env)
+	if err != nil || addr != "127.0.0.1:8000" || dataPath != "" || token != "secret" {
+		t.Errorf("parseConfig = %q, %q, %q, %v; want 127.0.0.1:8000, no data file, secret, nil", addr, dataPath, token, err)
+	}
+	if addr, dataPath, _, _ := parseConfig([]string{"-addr", ":9000", "-data", "p.json"}, env); addr != ":9000" || dataPath != "p.json" {
+		t.Errorf("addr, data = %q, %q; want :9000, p.json", addr, dataPath)
+	}
+}
+
+func TestParseConfigNeedsAUsableToken(t *testing.T) {
+	for _, token := range []string{"", "a b", "secret\n", "pässword"} {
+		_, _, _, err := parseConfig(nil, func(string) string { return token })
+		if err == nil || !strings.Contains(err.Error(), "REST_API_TOKEN") {
+			t.Errorf("token %q: err = %v, want a REST_API_TOKEN error", token, err)
+		}
+	}
+}
