@@ -42,8 +42,7 @@ func FindPeople(w http.ResponseWriter, r *http.Request) {
 }
 
 // decodePerson reads a person from the request body, capped at MaxBodyBytes.
-// With strict, anything after the JSON value is invalid JSON; without it the
-// rest is only read, so a body over the cap is rejected whatever it holds.
+// With strict, anything after the JSON value is invalid JSON.
 // On failure it writes the error response and returns false.
 func decodePerson(w http.ResponseWriter, r *http.Request, strict bool) (entity.Person, bool) {
 	var person entity.Person
@@ -57,8 +56,11 @@ func decodePerson(w http.ResponseWriter, r *http.Request, strict bool) (entity.P
 		} else if err == nil {
 			err = errors.New("unexpected data after JSON value")
 		}
-	} else if err == nil {
-		_, err = io.Copy(io.Discard, r.Body)
+	}
+	// The decoder stops after the first JSON value, or at the first syntax
+	// error. Read the rest so a body over the cap is rejected whatever it holds.
+	if _, drainErr := io.Copy(io.Discard, r.Body); drainErr != nil {
+		err = drainErr
 	}
 	if err != nil {
 		var tooLarge *http.MaxBytesError

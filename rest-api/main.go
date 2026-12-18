@@ -22,7 +22,8 @@ import (
 const shutdownTimeout = 10 * time.Second
 
 // validToken reports whether token is usable: not empty, and made only of
-// visible ASCII characters, which is all a client can send.
+// visible ASCII characters. HTTP would allow more, but this keeps the token
+// easy to copy into a header and rules out spaces and stray newlines.
 func validToken(token string) bool {
 	if token == "" {
 		return false
@@ -128,19 +129,34 @@ func serve(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Du
 	return nil
 }
 
-func main() {
-	addr := flag.String("addr", "127.0.0.1:8000", "address to listen on")
-	dataPath := flag.String("data", "", "JSON file to load the people from and save them to (default: memory only)")
-	flag.Parse()
-
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	token := os.Getenv("REST_API_TOKEN")
+// parseConfig reads the listen address and the data file from args and the
+// token from getenv. An empty dataPath means memory only.
+func parseConfig(args []string, getenv func(string) string) (addr, dataPath, token string, err error) {
+	fs := flag.NewFlagSet("rest-api", flag.ContinueOnError)
+	fs.StringVar(&addr, "addr", "127.0.0.1:8000", "address to listen on")
+	fs.StringVar(&dataPath, "data", "", "JSON file to load the people from and save them to (default: memory only)")
+	if err := fs.Parse(args); err != nil {
+		return "", "", "", err
+	}
+	token = getenv("REST_API_TOKEN")
 	if !validToken(token) {
-		logger.Error("REST_API_TOKEN must be set to the token clients send as a Bearer token, using visible ASCII characters without spaces")
+		return "", "", "", errors.New("REST_API_TOKEN must be set to the token clients send as a Bearer token, using visible ASCII characters without spaces")
+	}
+	return addr, dataPath, token, nil
+}
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	addr, dataPath, token, err := parseConfig(os.Args[1:], os.Getenv)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		logger.Error("bad configuration", "error", err)
 		os.Exit(1)
 	}
-	if *dataPath != "" {
-		if err := service.UseFile(*dataPath); err != nil {
+	if dataPath != "" {
+		if err := service.UseFile(dataPath); err != nil {
 			logger.Error("load data failed", "error", err)
 			os.Exit(1)
 		}
@@ -154,12 +170,12 @@ func main() {
 		stop()
 	}()
 
-	ln, err := net.Listen("tcp", *addr)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		logger.Error("listen failed", "error", err)
 		os.Exit(1)
 	}
-	srv := newServer(*addr, logRequests(logger, newRouter(token)))
+	srv := newServer(addr, logRequests(logger, newRouter(token)))
 	if err := serve(ctx, srv, ln, shutdownTimeout, logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)

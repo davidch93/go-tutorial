@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"net/http"
 	"os"
 	"os/exec"
@@ -29,6 +28,7 @@ func TestUpdatePerson(t *testing.T) {
 		{"trailing brace", "/people/1", `{"firstname":"Johnny"}}`, http.StatusBadRequest},
 		{"trailing whitespace", "/people/1", "{\"firstname\":\"Johnny\"}\n  \n", http.StatusOK},
 		{"too large", "/people/1", `{"firstname":"` + strings.Repeat("a", endpoint.MaxBodyBytes) + `"}`, http.StatusRequestEntityTooLarge},
+		{"too large, invalid json", "/people/1", "not json" + strings.Repeat(" ", endpoint.MaxBodyBytes), http.StatusRequestEntityTooLarge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -174,9 +174,8 @@ func TestSaveFollowsSymlink(t *testing.T) {
 // leave the bad file alone.
 func TestMainBadDataFile(t *testing.T) {
 	if path := os.Getenv("REST_API_DATA"); path != "" {
-		// Child process: start main with fresh flags, as if run by hand.
+		// Child process: start main, as if run by hand.
 		os.Args = []string{"rest-api", "-addr", "127.0.0.1:0", "-data", path}
-		flag.CommandLine = flag.NewFlagSet("rest-api", flag.ExitOnError)
 		main()
 		return
 	}
