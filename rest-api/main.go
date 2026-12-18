@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"flag"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,8 +21,38 @@ import (
 // shutdownTimeout is how long requests in flight get to finish on shutdown.
 const shutdownTimeout = 10 * time.Second
 
+// validToken reports whether token is usable: not empty, and made only of
+// visible ASCII characters, which is all a client can send.
+func validToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	for _, c := range []byte(token) {
+		if c <= ' ' || c > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// requireToken rejects requests that do not carry "Authorization: Bearer <token>".
+func requireToken(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme, given, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		// The scheme name is case-insensitive. The comparison does not stop
+		// at the first difference, so timing does not leak the token.
+		if strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare([]byte(given), []byte(token)) == 1 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		http.Error(w, "missing or wrong token", http.StatusUnauthorized)
+	})
+}
+
 // newRouter registers all routes using the standard library router.
-func newRouter() *http.ServeMux {
+// Every request needs "Authorization: Bearer <token>".
+func newRouter(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /people", endpoint.GetPeople)
 	mux.HandleFunc("GET /people/{id}", endpoint.GetPerson)
@@ -28,7 +60,7 @@ func newRouter() *http.ServeMux {
 	mux.HandleFunc("POST /people", endpoint.CreatePerson)
 	mux.HandleFunc("PUT /people/{id}", endpoint.UpdatePerson)
 	mux.HandleFunc("DELETE /people/{id}", endpoint.DeletePerson)
-	return mux
+	return requireToken(token, mux)
 }
 
 // statusRecorder remembers the status code written by a handler.
@@ -97,11 +129,16 @@ func serve(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Du
 }
 
 func main() {
-	addr := flag.String("addr", ":8000", "address to listen on")
+	addr := flag.String("addr", "127.0.0.1:8000", "address to listen on")
 	dataPath := flag.String("data", "", "JSON file to load the people from and save them to (default: memory only)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	token := os.Getenv("REST_API_TOKEN")
+	if !validToken(token) {
+		logger.Error("REST_API_TOKEN must be set to the token clients send as a Bearer token, using visible ASCII characters without spaces")
+		os.Exit(1)
+	}
 	if *dataPath != "" {
 		if err := service.UseFile(*dataPath); err != nil {
 			logger.Error("load data failed", "error", err)
@@ -122,7 +159,7 @@ func main() {
 		logger.Error("listen failed", "error", err)
 		os.Exit(1)
 	}
-	srv := newServer(*addr, logRequests(logger, newRouter()))
+	srv := newServer(*addr, logRequests(logger, newRouter(token)))
 	if err := serve(ctx, srv, ln, shutdownTimeout, logger); err != nil {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)

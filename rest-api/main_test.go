@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,13 +12,16 @@ import (
 	"github.com/davidch93/go-tutorial/rest-api/service"
 )
 
+const testToken = "test-token"
+
 // do sends a request through the real router. It does not reset the data,
 // so tests call service.Reset() first.
 func do(t *testing.T, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec := httptest.NewRecorder()
-	newRouter().ServeHTTP(rec, req)
+	newRouter(testToken).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -152,4 +156,67 @@ func TestMethodNotAllowed(t *testing.T) {
 	if rec := do(t, "PUT", "/people", ""); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want 405", rec.Code)
 	}
+}
+
+func TestRequireToken(t *testing.T) {
+	service.Reset()
+	for _, auth := range []string{"", "Bearer wrong", "Bearer ", testToken, "Basic dGVzdC10b2tlbg=="} {
+		req := httptest.NewRequest("DELETE", "/people/1", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		newRouter(testToken).ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("auth %q: status = %d, want 401", auth, rec.Code)
+		}
+		if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
+			t.Errorf("auth %q: WWW-Authenticate = %q", auth, got)
+		}
+	}
+	if n := len(service.GetPeople()); n != 3 {
+		t.Errorf("people count = %d, want 3", n)
+	}
+}
+
+func TestSchemeNameIsCaseInsensitive(t *testing.T) {
+	service.Reset()
+	for _, scheme := range []string{"bearer", "BEARER"} {
+		req := httptest.NewRequest("GET", "/people", nil)
+		req.Header.Set("Authorization", scheme+" "+testToken)
+		rec := httptest.NewRecorder()
+		newRouter(testToken).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("scheme %q: status = %d, want 200", scheme, rec.Code)
+		}
+	}
+}
+
+func TestValidToken(t *testing.T) {
+	for token, want := range map[string]bool{
+		"secret": true, "": false, "a b": false, "secret\n": false, "pässword": false,
+	} {
+		if got := validToken(token); got != want {
+			t.Errorf("validToken(%q) = %v, want %v", token, got, want)
+		}
+	}
+}
+
+func TestCreatePersonStoreFull(t *testing.T) {
+	service.Reset()
+	for i := len(service.GetPeople()); i < service.MaxPeople; i++ {
+		if rec := do(t, "POST", "/people", fmt.Sprintf(`{"id":"p%d"}`, i)); rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201", rec.Code)
+		}
+	}
+	if rec := do(t, "POST", "/people", `{"id":"extra"}`); rec.Code != http.StatusInsufficientStorage {
+		t.Errorf("status = %d, want 507", rec.Code)
+	}
+	if rec := do(t, "DELETE", "/people/1", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d", rec.Code)
+	}
+	if rec := do(t, "POST", "/people", `{"id":"extra"}`); rec.Code != http.StatusCreated {
+		t.Errorf("status after delete = %d, want 201", rec.Code)
+	}
+	service.Reset()
 }

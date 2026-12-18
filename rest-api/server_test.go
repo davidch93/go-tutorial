@@ -36,14 +36,14 @@ func (b *syncBuffer) String() string {
 }
 
 func TestServerTimeoutsAreSet(t *testing.T) {
-	srv := newServer(":0", newRouter())
+	srv := newServer(":0", newRouter(testToken))
 	if srv.ReadHeaderTimeout <= 0 || srv.ReadTimeout <= 0 || srv.WriteTimeout <= 0 || srv.IdleTimeout <= 0 {
 		t.Errorf("timeouts not all set: %+v", srv)
 	}
 }
 
 func TestReadHeaderTimeoutClosesSlowClient(t *testing.T) {
-	srv := newServer("", newRouter())
+	srv := newServer("", newRouter(testToken))
 	srv.ReadHeaderTimeout = 50 * time.Millisecond
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -84,11 +84,13 @@ func TestCreatePersonBodyTooLarge(t *testing.T) {
 func TestLogRequests(t *testing.T) {
 	var out syncBuffer
 	logger := slog.New(slog.NewTextHandler(&out, nil))
-	h := logRequests(logger, newRouter())
+	h := logRequests(logger, newRouter(testToken))
 
 	service.Reset()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/people/999", nil))
+	req := httptest.NewRequest("GET", "/people/999", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
 
 	line := out.String()
 	for _, want := range []string{"method=GET", "path=/people/999", "status=404", "duration="} {

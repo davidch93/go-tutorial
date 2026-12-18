@@ -13,6 +13,10 @@ import (
 	"github.com/davidch93/go-tutorial/rest-api/entity"
 )
 
+// MaxPeople is the most people CreatePerson lets the store hold, so POSTs
+// cannot fill the memory.
+const MaxPeople = 1000
+
 var (
 	mu     sync.RWMutex
 	people []entity.Person
@@ -23,6 +27,8 @@ var (
 var (
 	// ErrExists is returned when a person with the same ID already exists.
 	ErrExists = errors.New("person already exists")
+	// ErrFull is returned when the store already holds MaxPeople people.
+	ErrFull = errors.New("store is full")
 	// ErrNotFound is returned when no person has the given ID.
 	ErrNotFound = errors.New("person not found")
 )
@@ -173,13 +179,17 @@ func matches(value, wanted string) bool {
 }
 
 // CreatePerson is a service used to create new person.
-// It returns ErrExists when a person with the same ID already exists, or the
-// save error, in which case nothing is changed.
+// It returns ErrExists when a person with the same ID already exists, ErrFull
+// when the store already holds MaxPeople people, or the save error, in which
+// case nothing is changed.
 func CreatePerson(person entity.Person) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if slices.ContainsFunc(people, func(p entity.Person) bool { return p.ID == person.ID }) {
 		return ErrExists
+	}
+	if len(people) >= MaxPeople {
+		return ErrFull
 	}
 	updated := append(slices.Clone(people), person)
 	if err := save(updated); err != nil {
