@@ -1,8 +1,10 @@
 package main
 
 import (
+	"flag"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +25,9 @@ func TestUpdatePerson(t *testing.T) {
 		{"not found", "/people/99", `{"firstname":"X"}`, http.StatusNotFound},
 		{"id mismatch", "/people/1", `{"id":"2"}`, http.StatusBadRequest},
 		{"bad json", "/people/1", `{`, http.StatusBadRequest},
+		{"trailing garbage", "/people/1", `{"firstname":"Johnny"} garbage`, http.StatusBadRequest},
+		{"trailing brace", "/people/1", `{"firstname":"Johnny"}}`, http.StatusBadRequest},
+		{"trailing whitespace", "/people/1", "{\"firstname\":\"Johnny\"}\n  \n", http.StatusOK},
 		{"too large", "/people/1", `{"firstname":"` + strings.Repeat("a", endpoint.MaxBodyBytes) + `"}`, http.StatusRequestEntityTooLarge},
 	}
 	for _, tt := range tests {
@@ -122,5 +127,68 @@ func TestFailedSaveAnswers500AndKeepsMemory(t *testing.T) {
 	people := service.GetPeople()
 	if len(people) != 3 || people[0].Firstname != "John" {
 		t.Errorf("memory changed after failed save: %+v", people)
+	}
+}
+
+func TestSaveReplacesFileAtomicallyKeepingMode(t *testing.T) {
+	t.Cleanup(service.Reset)
+	path := filepath.Join(t.TempDir(), "people.json")
+	os.WriteFile(path, []byte(`[{"id":"1"}]`), 0o644)
+	os.Chmod(path, 0o644)
+	before, _ := os.Stat(path)
+	if err := service.UseFile(path); err != nil {
+		t.Fatal(err)
+	}
+	do(t, "POST", "/people", `{"id":"2"}`)
+	after, _ := os.Stat(path)
+	if os.SameFile(before, after) {
+		t.Error("file was rewritten in place, not replaced by rename")
+	}
+	if after.Mode().Perm() != 0o644 {
+		t.Errorf("mode = %v, want 0644", after.Mode().Perm())
+	}
+}
+
+func TestSaveFollowsSymlink(t *testing.T) {
+	t.Cleanup(service.Reset)
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.json")
+	link := filepath.Join(dir, "link.json")
+	os.WriteFile(real, []byte(`[{"id":"1"}]`), 0o644)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("symlinks not supported")
+	}
+	if err := service.UseFile(link); err != nil {
+		t.Fatal(err)
+	}
+	do(t, "POST", "/people", `{"id":"2"}`)
+	if got, _ := os.ReadFile(real); !strings.Contains(string(got), `"2"`) {
+		t.Errorf("real file not updated: %s", got)
+	}
+	if info, _ := os.Lstat(link); info.Mode()&os.ModeSymlink == 0 {
+		t.Error("symlink was replaced")
+	}
+}
+
+// TestMainBadDataFile runs main in a child process: it must exit with 1 and
+// leave the bad file alone.
+func TestMainBadDataFile(t *testing.T) {
+	if path := os.Getenv("REST_API_DATA"); path != "" {
+		// Child process: start main with fresh flags, as if run by hand.
+		os.Args = []string{"rest-api", "-addr", "127.0.0.1:0", "-data", path}
+		flag.CommandLine = flag.NewFlagSet("rest-api", flag.ExitOnError)
+		main()
+		return
+	}
+	path := filepath.Join(t.TempDir(), "people.json")
+	os.WriteFile(path, []byte(`{oops`), 0o644)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMainBadDataFile$")
+	cmd.Env = append(os.Environ(), "REST_API_DATA="+path)
+	err := cmd.Run()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+		t.Fatalf("err = %v, want exit code 1", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != `{oops` {
+		t.Errorf("file was changed: %q", got)
 	}
 }

@@ -49,7 +49,7 @@ By default the data is kept in memory and resets when the server restarts. With 
 go run ./rest-api -data people.json
 ```
 
-A file that doesn't exist yet starts with the sample data. A file that can't be read or parsed stops the server at start with exit code 1 and is left as it is. Each save writes a temporary file and renames it over the data file, so a crash never leaves a half-written file. When a save fails the request answers `500` and the change is not kept in memory either.
+A file that doesn't exist yet starts with the sample data. A file that can't be read or parsed, or that holds a person with an empty or duplicate `id`, stops the server at start with exit code 1 and is left as it is. Each save writes a temporary file and renames it over the data file, so a crash never leaves a half-written file (the file keeps its permissions, and a symlink is followed). When a save fails the request answers `500` and the change is not kept in memory either.
 
 ## Checks
 

@@ -42,14 +42,22 @@ func FindPeople(w http.ResponseWriter, r *http.Request) {
 }
 
 // decodePerson reads a person from the request body, capped at MaxBodyBytes.
+// With strict, anything after the JSON value is invalid JSON; without it the
+// rest is only read, so a body over the cap is rejected whatever it holds.
 // On failure it writes the error response and returns false.
-func decodePerson(w http.ResponseWriter, r *http.Request) (entity.Person, bool) {
+func decodePerson(w http.ResponseWriter, r *http.Request, strict bool) (entity.Person, bool) {
 	var person entity.Person
 	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-	err := json.NewDecoder(r.Body).Decode(&person)
-	if err == nil {
-		// The decoder stops after the first JSON value. Read the rest so a
-		// body over the cap is rejected whatever it holds.
+	dec := json.NewDecoder(r.Body)
+	err := dec.Decode(&person)
+	if err == nil && strict {
+		var extra json.RawMessage
+		if err = dec.Decode(&extra); err == io.EOF {
+			err = nil
+		} else if err == nil {
+			err = errors.New("unexpected data after JSON value")
+		}
+	} else if err == nil {
 		_, err = io.Copy(io.Discard, r.Body)
 	}
 	if err != nil {
@@ -78,7 +86,7 @@ func fail(w http.ResponseWriter, err error) {
 
 // CreatePerson is an API used to create new person.
 func CreatePerson(w http.ResponseWriter, r *http.Request) {
-	person, ok := decodePerson(w, r)
+	person, ok := decodePerson(w, r, false)
 	if !ok {
 		return
 	}
@@ -97,7 +105,7 @@ func CreatePerson(w http.ResponseWriter, r *http.Request) {
 // A body without an id takes the one from the path.
 func UpdatePerson(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	person, ok := decodePerson(w, r)
+	person, ok := decodePerson(w, r, true)
 	if !ok {
 		return
 	}
