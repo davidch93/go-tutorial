@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/davidch93/go-tutorial/rest-api/endpoint"
+	"github.com/davidch93/go-tutorial/rest-api/service"
 )
 
 // shutdownTimeout is how long requests in flight get to finish on shutdown.
@@ -25,6 +26,7 @@ func newRouter() *http.ServeMux {
 	mux.HandleFunc("GET /people/{id}", endpoint.GetPerson)
 	mux.HandleFunc("GET /find-people", endpoint.FindPeople)
 	mux.HandleFunc("POST /people", endpoint.CreatePerson)
+	mux.HandleFunc("PUT /people/{id}", endpoint.UpdatePerson)
 	mux.HandleFunc("DELETE /people/{id}", endpoint.DeletePerson)
 	return mux
 }
@@ -96,9 +98,16 @@ func serve(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Du
 
 func main() {
 	addr := flag.String("addr", ":8000", "address to listen on")
+	dataPath := flag.String("data", "", "JSON file to load the people from and save them to (default: memory only)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if *dataPath != "" {
+		if err := service.UseFile(*dataPath); err != nil {
+			logger.Error("load data failed", "error", err)
+			os.Exit(1)
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// After the first signal, restore default handling so a second Ctrl+C
