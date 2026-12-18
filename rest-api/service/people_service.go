@@ -52,8 +52,13 @@ func samplePeople() []entity.Person {
 
 // UseFile loads the people from the JSON file at path and saves them there
 // after each change. A file that does not exist yet starts with the sample
-// data. A file that cannot be read or parsed gives an error and is not touched.
+// data. A file that cannot be read or parsed, or that holds a person with an
+// empty or duplicate id, gives an error and is not touched. A symlink is
+// followed, so saves go to the file it points to.
 func UseFile(path string) error {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	data, err := os.ReadFile(path)
 	var loaded []entity.Person
 	switch {
@@ -100,6 +105,13 @@ func save(list []entity.Person) error {
 		return err
 	}
 	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	// Keep the permissions of the file being replaced.
+	if info, err := os.Stat(dataFile); err == nil {
+		if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+			tmp.Close()
+			return err
+		}
+	}
 	if _, err := tmp.Write(append(data, '\n')); err != nil {
 		tmp.Close()
 		return err
